@@ -272,8 +272,39 @@ function district(id) {
 const real = (xs) => xs.filter((s) => !s.pick);
 // 站号：取报点显示「取」，送报的站从 1 开始数
 const stopNo = (todays, s) => (s.pick ? "取" : todays.indexOf(s) + (todays[0]?.pick ? 0 : 1));
-const wday = () => date.getDay(); // 0 = 周日
-const recToday = (r, wd) => !r.paused && r.days.includes(wd);
+// HOLIDAY-START 巴符州节假日不送报；只周五六的客户改在那一周最后两个送报日送（2026 工时表 4-02、4-30、10-01 + 12-31 手机名单）
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+function holName(d) {
+  const y = d.getFullYear(), a = y % 19, b = Math.floor(y / 100), c = y % 100, e = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30,
+    l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - e - (c % 4)) % 7, m = Math.floor((a + 11 * e + 22 * l) / 451), n = e + l - 7 * m + 114;
+  const easter = new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1, 12), md = `${d.getMonth() + 1}-${d.getDate()}`;
+  const fix = { "1-1": "元旦", "1-6": "三王节", "5-1": "劳动节", "10-3": "德国统一日", "11-1": "万圣节", "12-25": "圣诞节", "12-26": "圣诞节第二天" };
+  const off = { "-2": "耶稣受难日", 1: "复活节星期一", 39: "耶稣升天节", 50: "圣灵降临节星期一", 60: "基督圣体节" };
+  return fix[md] || off[Math.round((new Date(y, d.getMonth(), d.getDate(), 12) - easter) / 864e5)] || "";
+}
+const noDelivery = (d) => d.getDay() === 0 || !!holName(d);
+// 当天送哪几天的客户：平时就是当天；一周最后两个送报日另外带上「周五」「周六」的客户；[] = 不送
+function listDays(d) {
+  if (noDelivery(d)) return [];
+  const wd = d.getDay(), week = [1, 2, 3, 4, 5, 6].filter((x) => !noDelivery(addDays(d, x - wd))), out = [wd];
+  if (week.at(-2) === wd) out.push(5);
+  if (week.at(-1) === wd) out.push(6);
+  return [...new Set(out)];
+}
+function holHint(d) {
+  if (holName(d)) return `${holName(d)}放假，不送报`;
+  if (d.getDay() === 0) return "";
+  const wd = d.getDay(), extra = listDays(d).filter((x) => x !== wd), t = addDays(d, 1), out = [];
+  if (extra.length) {
+    const off = [1, 2, 3, 4, 5, 6].filter((x) => holName(addDays(d, x - wd)) && x > wd).map((x) => "周" + WD[x]).join("、");
+    out.push(`${off}放假，今天连周${extra.map((x) => WD[x]).join("、周")}的客户一起送（以手机名单为准）`);
+  }
+  if (t.getDay() === 3 && holName(t)) out.push("明天周三放假，只周三送的客户今天送不送，看手机名单");
+  return out.join("；");
+}
+// HOLIDAY-END
+const wday = () => (noDelivery(date) ? 0 : date.getDay()); // 0 = 不送（周日、节假日）
+const recToday = (r) => { const l = listDays(date); return !r.paused && r.days.some((x) => l.includes(x)); };
 const stopToday = (s, wd) => s.r.some((r) => recToday(r, wd));
 // 投诉过的客户：数据里的 flags 只在 from–to 这几天显示；按站 id + 名字片段对上，站在手机上改过也对得上
 const flagOf = (d, s, r) => (d.flags || []).find((f) => f.stop === s.id && r.name.includes(f.match) && (!f.from || f.from <= iso(date)) && (!f.to || iso(date) <= f.to));
@@ -288,10 +319,11 @@ const setProg = (id, p) => LS.set(progKey(id), p);
 function goHome() { cur = null; releaseWake(); $("#route").classList.add("hide"); $("#home").classList.remove("hide"); renderHome(); }
 function renderHome() {
   const wd = wday();
-  $("#dLbl").textContent = `${date.getMonth() + 1}月${date.getDate()}日 周${WD[wd]}`;
-  $("#dSub").textContent = iso(date) === iso(new Date()) ? "今天" : "（不是今天）";
+  $("#dLbl").textContent = `${date.getMonth() + 1}月${date.getDate()}日 周${WD[date.getDay()]}`;
+  const hint = holHint(date);
+  $("#dSub").textContent = (iso(date) === iso(new Date()) ? "今天" : "（不是今天）") + (hint ? " · " + hint : "");
   const ds = base.districts;
-  $("#dlist").innerHTML = wd === 0 ? `<div class="card muted">周日不送报。用 ◀ ▶ 换一天看。</div>` : "" +
+  $("#dlist").innerHTML = wd === 0 ? `<div class="card muted">${holName(date) || "周日"}不送报。用 ◀ ▶ 换一天看。</div>` : "" +
     ds.map((d0) => {
       const d = district(d0.id), on = activeOn(d), todays = real(d.stops.filter((s) => stopToday(s, wd))), pr = prog(d.id);
       const n = todays.length, k = todays.filter((s) => pr.done.includes(s.id)).length;
@@ -533,7 +565,7 @@ function recHTML(r, wd, f) {
 const dayTxt = (r) => (r.paused ? "停送" : r.days.length === 6 ? "每天" : "只周" + r.days.map((x) => WD[x]).join(""));
 function renderSheet(d, wd, pr, todays, c, ci) {
   const el = $("#sheet");
-  if (wd === 0) { el.innerHTML = `<div class="done-box muted">周日不送报</div>`; return; }
+  if (wd === 0) { el.innerHTML = `<div class="done-box muted">${holName(date) || "周日"}不送报</div>`; return; }
   if (!c) {
     const mins = pr.t0 && pr.t1 ? Math.round((pr.t1 - pr.t0) / 60000) : null;
     const next = base.districts.map((x) => district(x.id)).find((x) => x.id !== cur && activeOn(x) && x.stops.some((s) => stopToday(s, wd)) && x.stops.filter((s) => stopToday(s, wd)).some((s) => !prog(x.id).done.includes(s.id)));
