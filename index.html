@@ -585,7 +585,7 @@ function renderSheet(d, wd, pr, todays, c, ci) {
   updDist();
   if (!c.pick) $("#bEd").onclick = () => openEdit(c.id);
   $("#bRep").onclick = () => openReport(c);
-  $("#bPrev").onclick = () => { const p = todays[ci - 1]; if (pr.done.includes(p.id)) logEv("undo", p.id); pr.done = pr.done.filter((x) => x !== p.id); pr.cur = p.id; setProg(cur, pr); follow = true; renderRoute(); };
+  $("#bPrev").onclick = goPrev;
   $("#bSkip").onclick = () => { const n = todays.slice(ci + 1).find((s) => !pr.done.includes(s.id)); if (n) { pr.cur = n.id; setProg(cur, pr); follow = true; renderRoute(); } else toast("后面没有了；没送的站在列表里还看得到"); };
   $("#bNav").onclick = () => nav(c.ll, c.q);
   $("#bDone").onclick = () => { if (Date.now() - deliver.at < 700) return; deliver.at = Date.now(); deliver(c.id); };  // 防连点：按一下只算一站
@@ -602,6 +602,24 @@ function undoLast() { const pr = prog(cur); const id = pr.done.pop(); if (id) lo
 // q = Google 自己认得的地址（导出时核对过，跟地图上的点对得上）；没有 q 或位置在手机上改过就用坐标
 function nav(ll, q) { location.href = `https://www.google.com/maps/dir/?api=1&destination=${q ? encodeURIComponent(q) : `${ll[0]},${ll[1]}`}&travelmode=bicycling`; }
 deliver.at = 0;
+function goPrev() {
+  const { pr, todays, ci } = state(), p = todays[ci - 1]; if (!p) return;
+  if (pr.done.includes(p.id)) logEv("undo", p.id);
+  pr.done = pr.done.filter((x) => x !== p.id); pr.cur = p.id; setProg(cur, pr); follow = true; renderRoute();
+}
+// 安卓壳（D:/tool/songbao-app）的音量键：下 = 已送达、到下一站；上 = 退回上一站。返回 true = 做了，壳会震一下
+function volKey(dir) {
+  if (!cur || sorting || rebuild || wday() === 0 || document.querySelector("dialog[open]")) return false;
+  const { c, ci } = state();
+  if (dir === "prev") { if (!c) undoLast(); else if (ci > 0) goPrev(); else return false; return true; }
+  if (!c || Date.now() - deliver.at < 700) return false;
+  deliver.at = Date.now(); deliver(c.id); toast("✓ " + c.addr); return true;
+}
+// 安卓壳的返回键：先关窗口，再回首页；已经在首页就返回 false（退到后台）
+function appBack() {
+  const g = document.querySelector("dialog[open]"); if (g) { g.close(); return true; }
+  if (cur) { goHome(); return true; } return false;
+}
 
 // ---------- 计时记录 + 自动上传 ----------
 // 每次点 取报/送达/撤销 记一条 {t 时间戳, k 类型, d 区, s 站点 id, p [纬度, 经度, 精度]}；开始送之后 45 分钟内每 ≥8 s 且移动 ≥20 m 记一个轨迹点。
@@ -929,8 +947,8 @@ function updDist() {
   e.classList.toggle("near", air < 25);
 }
 let wake = null;
-async function requestWake() { try { wake = await navigator.wakeLock?.request("screen"); } catch (e) {} }
-function releaseWake() { try { wake?.release(); } catch (e) {} wake = null; }
+async function requestWake() { if (window.Songbao) Songbao.route(true); try { wake = await navigator.wakeLock?.request("screen"); } catch (e) {} }
+function releaseWake() { if (window.Songbao) Songbao.route(false); try { wake?.release(); } catch (e) {} wake = null; }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (cur) requestWake(); checkUpdate(); } });
 
 // ---------- 启动 ----------
