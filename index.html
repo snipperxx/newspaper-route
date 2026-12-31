@@ -607,8 +607,10 @@ function goPrev() {
   if (pr.done.includes(p.id)) logEv("undo", p.id);
   pr.done = pr.done.filter((x) => x !== p.id); pr.cur = p.id; setProg(cur, pr); follow = true; renderRoute();
 }
-// 安卓壳（D:/tool/songbao-app）的音量键：下 = 已送达、到下一站；上 = 退回上一站。返回 true = 做了，壳会震一下
+// 安卓壳（D:/tool/songbao-app）的音量键：上 = 已送达、到下一站；下 = 退回上一站（用户 12-31 定）。返回 true = 做了，壳会震一下
+// 注意：壳 1.0 把音量下报成 "next"、音量上报成 "prev"，所以这里先对调
 function volKey(dir) {
+  dir = dir === "prev" ? "next" : "prev";
   if (!cur || sorting || rebuild || wday() === 0 || document.querySelector("dialog[open]")) return false;
   const { c, ci } = state();
   if (dir === "prev") { if (!c) undoLast(); else if (ci > 0) goPrev(); else return false; return true; }
